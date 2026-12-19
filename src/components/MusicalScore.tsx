@@ -143,6 +143,7 @@ export const MusicalScore: React.FC<MusicalScoreProps> = ({
         id: 'T1',
         synthType: 'piano',
         enabled: true,
+        volume: 100,
         notes: songData.notes.map((note, i) => ({
           note,
           duration: songData.durations[i],

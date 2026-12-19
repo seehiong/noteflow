@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Play, Square, Circle, Clipboard, Trash2, HelpCircle, Download, Upload } from 'lucide-react';
 
+import type { AudioExportOptions } from '../utils/renderSongAudio';
+
 export interface SyntaxError {
   line: number;
   token: string;
@@ -20,6 +22,7 @@ export interface CompiledTrack {
   id: string;
   synthType: string;
   enabled: boolean;
+  volume: number;
   notes: CompiledTrackNote[];
 }
 
@@ -150,6 +153,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
       id: 'T1',
       synthType: activeSynthType,
       enabled: true,
+      volume: 100,
       notes: compiledNotes
     };
 
@@ -185,14 +189,15 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
 
     let synthType = 'piano';
     let enabled = true;
+    let volume: number | undefined;
 
     // Parse key-value parameters like synth=sawtooth or track=off at the beginning of the line
     while (true) {
-      const paramMatch = remainingLine.match(/^(\w+)=(\w+)\s+/);
+      const paramMatch = remainingLine.match(/^(volume)=([^\s]*)(?:\s+|$)|^(\w+)=(\w+)\s+/);
       if (!paramMatch) break;
 
-      const key = paramMatch[1];
-      const val = paramMatch[2];
+      const key = paramMatch[1] ?? paramMatch[3];
+      const val = paramMatch[2] ?? paramMatch[4];
 
       if (key === 'synth') {
         if (!validSynths.includes(val)) {
@@ -226,6 +231,15 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
           };
         }
         synthType = val;
+      } else if (key === 'volume') {
+        const level = Number(val);
+        if (!/^\d+$/.test(val) || level < 0 || level > 200) {
+          return {
+            notes: [], durations: [], tracks: [],
+            error: { line: lineIndex + 1, token: `volume=${val}`, message: 'Track volume must be a whole number from 0 to 200.' }
+          };
+        }
+        volume = level;
       } else if (key === 'track') {
         enabled = val !== 'off';
       }
@@ -235,13 +249,14 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
 
     let track = tracksMap.get(trackId);
     if (!track) {
-      track = { id: trackId, synthType, enabled, notes: [] };
+      track = { id: trackId, synthType, enabled, volume: volume ?? 100, notes: [] };
       tracksMap.set(trackId, track);
     } else {
       const hasSynth = line.includes('synth=') || line.includes('instrument=');
       if (hasSynth) {
         track.synthType = synthType;
       }
+      if (volume !== undefined) track.volume = volume;
       const hasTrackConfig = line.includes('track=');
       if (hasTrackConfig) {
         track.enabled = enabled;
@@ -357,6 +372,9 @@ interface NoteEditorProps {
   onCodeChange: (newCode: string) => void;
   isPlaying: boolean;
   isRecording: boolean;
+  onExportAudio: (options: AudioExportOptions) => void;
+  isExportingAudio: boolean;
+  audioExportError: string;
   onTogglePlay: () => void;
   onToggleRecord: () => void;
   onClear: () => void;
@@ -374,6 +392,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   onCodeChange,
   isPlaying,
   isRecording,
+  onExportAudio,
+  isExportingAudio,
+  audioExportError,
   onTogglePlay,
   onToggleRecord,
   onClear,
@@ -388,6 +409,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const [compiled, setCompiled] = useState<CompiledSong>({ notes: [], durations: [], tracks: [], error: null });
   const [showDocs, setShowDocs] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
+  const [exportFormat, setExportFormat] = useState<AudioExportOptions['format']>('wav');
+  const [loopReady, setLoopReady] = useState(false);
+  const exportFormatLabel = exportFormat === 'wav' ? 'WAV' : 'Ogg';
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
 
@@ -428,6 +452,22 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     const result = compileNotation(code);
     setCompiled(result);
   }, [code]);
+
+  const setTrackVolume = (trackId: string, volume: number) => {
+    const lines = code.split('\n');
+    const header = new RegExp(`^(\\s*${trackId}\\s+)((?:\\w+=\\S+\\s+)*)`);
+    const volumeParam = /(^|\s)volume=\S+/g;
+    const first = lines.findIndex(line => header.test(line));
+    const configured = lines
+      .map(line => /(?:^|\s)volume=/.test(line.match(header)?.[2] ?? ''))
+      .lastIndexOf(true);
+    const index = configured >= 0 ? configured : first;
+    if (index < 0) return;
+
+    lines[index] = lines[index].replace(header, (_match, prefix: string, params: string) =>
+      `${prefix}volume=${volume} ${params.replace(volumeParam, '$1').trimStart()}`);
+    onCodeChange(lines.join('\n'));
+  };
 
   // Sync scrolling of line numbers with text area
   const handleScroll = () => {
@@ -490,6 +530,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             <li><code className="bg-slate-800 text-white px-1">T2 synth=organ C3/2 G3/2</code> (Track 2 bassline)</li>
             <li><code className="bg-slate-800 text-white px-1">T3 synth=drum BD/1 HH/0.5</code> (Track 3 drums)</li>
             <li><strong>Track Toggle:</strong> Add <code className="bg-slate-800 text-white px-1">track=off</code> to mute a track (default is <code className="bg-slate-800 text-white px-1">track=on</code>).</li>
+            <li><strong>Track Mixer</strong> adjusts each track during playback and audio export. The score stores the level as <code className="bg-slate-800 text-white px-1">volume=100</code> by default.</li>
             <li><code className="bg-slate-800 text-white px-1">T1 synth=sawtooth track=off C4/1</code> → silenced, hidden from staff.</li>
             <li><strong>Valid Instruments:</strong> <code className="bg-slate-800 text-white px-1">piano</code>, <code className="bg-slate-800 text-white px-1">organ</code>, <code className="bg-slate-800 text-white px-1">sine</code>, <code className="bg-slate-800 text-white px-1">triangle</code>, <code className="bg-slate-800 text-white px-1">square</code>, <code className="bg-slate-800 text-white px-1">sawtooth</code>, <code className="bg-slate-800 text-white px-1">drum</code>.</li>
           </ul>
@@ -506,8 +547,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
       {/* Compiler Action Bar */}
       <div className="bg-slate-900/60 p-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        {/* Playback & Record buttons */}
-        <div className="flex items-center gap-2">
+        {/* Playback, recording and export controls */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onTogglePlay}
             disabled={!!compiled.error || (compiled.notes.length === 0 && !compiled.tracks.some(t => t.enabled !== false && t.notes.length > 0))}
@@ -546,6 +587,34 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             <Circle className={`w-3 h-3 ${isRecording ? 'fill-white text-white' : 'fill-rose-500 text-rose-500'}`} />
             {isRecording ? 'Stop MIDI Rec' : 'Record MIDI'}
           </button>
+          <fieldset disabled={isExportingAudio} aria-label="Audio export" className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Export format"
+              value={exportFormat}
+              onChange={event => setExportFormat(event.target.value === 'ogg' ? 'ogg' : 'wav')}
+              className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
+            >
+              <option value="wav">WAV</option>
+              <option value="ogg">Ogg Vorbis</option>
+            </select>
+            <label className="flex items-center gap-1.5 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={loopReady}
+                onChange={event => setLoopReady(event.target.checked)}
+                className="accent-indigo-500"
+              />
+              Loop-ready
+            </label>
+            <button
+              onClick={() => onExportAudio({ format: exportFormat, loopReady })}
+              className="flex items-center gap-1.5 rounded-lg border border-indigo-500/50 bg-indigo-500/20 px-3.5 py-1.5 text-xs font-semibold text-indigo-100 transition-colors hover:bg-indigo-500/30 disabled:opacity-50"
+              title="Export stereo audio at 44.1 kHz"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {isExportingAudio ? 'Rendering…' : `Export ${exportFormatLabel}`}
+            </button>
+          </fieldset>
         </div>
 
         {/* BPM & Metronome controls */}
@@ -590,6 +659,36 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {audioExportError && (
+        <p role="alert" className="border-b border-slate-800 px-3 py-2 text-xs text-rose-400">
+          {audioExportError}
+        </p>
+      )}
+
+      {!compiled.error && compiled.tracks.length > 0 && /^\s*T\d+\s/m.test(code) && (
+        <details className="bg-slate-900 border-b border-slate-800 px-3 py-2 text-xs text-slate-200">
+          <summary className="cursor-pointer font-medium">Track Mixer</summary>
+          <div className="mt-2 grid max-h-36 grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-4 gap-y-2 overflow-y-auto">
+            {compiled.tracks.map(track => (
+              <label key={track.id} className="flex items-center gap-2">
+                <span className="w-24 shrink truncate">{track.id} {track.synthType}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={200}
+                  value={track.volume}
+                  aria-label={`${track.id} ${track.synthType} volume`}
+                  aria-valuetext={`${track.volume}%`}
+                  onChange={event => setTrackVolume(track.id, Number(event.target.value))}
+                  className="min-w-12 flex-1 accent-indigo-400"
+                />
+                <span className="w-9 text-right tabular-nums">{track.volume}%</span>
+              </label>
+            ))}
+          </div>
+        </details>
+      )}
 
       {/* Editor Body (Line Numbers + Textarea) */}
       <div className="flex-1 flex overflow-hidden min-h-[150px] font-mono text-sm relative bg-slate-950">
@@ -636,7 +735,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           )}
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={uploadWorkspace}
             className="p-1 hover:bg-slate-800 text-slate-400 hover:text-white rounded transition-colors flex items-center gap-1 text-[10px]"

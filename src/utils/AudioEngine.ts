@@ -1,7 +1,8 @@
 //src/utils/AudioEngine.ts
 
 export class AudioEngine {
-  public audioContext: AudioContext;
+  public readonly audioContext: BaseAudioContext;
+  private readonly playbackContext?: AudioContext;
   private oscillators: Map<string, AudioScheduledSourceNode[]>;
   private gainNodes: Map<string, GainNode>;
   private lfos: Map<string, OscillatorNode>;
@@ -9,6 +10,7 @@ export class AudioEngine {
   private metronomeIntervalId: number | null = null;
   private metronomeGainNode: GainNode;
   private masterGainNode: GainNode;
+  private trackOutputs = new Map<string, { dry: GainNode; wet: GainNode }>();
   private reverbNode: ConvolverNode | null = null;
 
   private setPlaybackAudioSession(): void {
@@ -26,9 +28,16 @@ export class AudioEngine {
   private adsr = { attack: 0.01, decay: 0.15, sustain: 0.6, release: 0.25 };
   private reverbLevel: number = 0.3;
 
-  constructor() {
-    this.setPlaybackAudioSession();
-    this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+  constructor(offlineContext?: OfflineAudioContext) {
+    if (offlineContext) {
+      this.audioContext = offlineContext;
+    } else {
+      this.setPlaybackAudioSession();
+      const AudioContextClass = window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      this.playbackContext = new AudioContextClass();
+      this.audioContext = this.playbackContext;
+    }
     this.oscillators = new Map();
     this.gainNodes = new Map();
     this.lfos = new Map();
@@ -148,7 +157,7 @@ export class AudioEngine {
   }
 
   private playMetronomeClick(isDownbeat: boolean = false): void {
-    if (this.audioContext.state !== 'running') {
+    if (this.playbackContext && this.playbackContext.state !== 'running') {
       void this.resumeContext();
     }
 
@@ -201,12 +210,31 @@ export class AudioEngine {
   }
 
   // Drum percussion synthesis nodes
-  private playKick(now: number, volume: number): void {
+  setTrackVolume(trackId: string, volume: number): void {
+    const level = volume / 100;
+    const existing = this.trackOutputs.get(trackId);
+    if (existing) {
+      const now = this.audioContext.currentTime;
+      existing.dry.gain.setTargetAtTime(level, now, 0.01);
+      existing.wet.gain.setTargetAtTime(level, now, 0.01);
+      return;
+    }
+
+    const dry = this.audioContext.createGain();
+    const wet = this.audioContext.createGain();
+    dry.gain.value = level;
+    wet.gain.value = level;
+    dry.connect(this.masterGainNode);
+    if (this.reverbNode) wet.connect(this.reverbNode);
+    this.trackOutputs.set(trackId, { dry, wet });
+  }
+
+  private playKick(now: number, volume: number, output: AudioNode): void {
     const osc = this.audioContext.createOscillator();
     const gain = this.audioContext.createGain();
 
     osc.connect(gain);
-    gain.connect(this.masterGainNode);
+    gain.connect(output);
 
     // Pitch envelope drop
     osc.frequency.setValueAtTime(150, now);
@@ -220,7 +248,7 @@ export class AudioEngine {
     osc.stop(now + 0.15);
   }
 
-  private playSnare(now: number, volume: number): void {
+  private playSnare(now: number, volume: number, output: AudioNode): void {
     // 1. Noise buffer for the snare rattle snap
     const bufferSize = this.audioContext.sampleRate * 0.2;
     const buffer = this.audioContext.createBuffer(1, bufferSize, this.audioContext.sampleRate);
@@ -242,7 +270,7 @@ export class AudioEngine {
 
     noiseSource.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
-    noiseGain.connect(this.masterGainNode);
+    noiseGain.connect(output);
 
     // 2. Triangle wave for the snare metallic body pitch tone
     const osc = this.audioContext.createOscillator();
@@ -256,7 +284,7 @@ export class AudioEngine {
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
 
     osc.connect(oscGain);
-    oscGain.connect(this.masterGainNode);
+    oscGain.connect(output);
 
     noiseSource.start(now);
     noiseSource.stop(now + 0.2);
@@ -264,7 +292,7 @@ export class AudioEngine {
     osc.stop(now + 0.1);
   }
 
-  private playHihat(now: number, volume: number): void {
+  private playHihat(now: number, volume: number, output: AudioNode): void {
     const bufferSize = this.audioContext.sampleRate * 0.05; // Short burst
     const buffer = this.audioContext.createBuffer(1, bufferSize, this.audioContext.sampleRate);
     const data = buffer.getChannelData(0);
@@ -285,7 +313,7 @@ export class AudioEngine {
 
     noiseSource.connect(noiseFilter);
     noiseFilter.connect(noiseGain);
-    noiseGain.connect(this.masterGainNode);
+    noiseGain.connect(output);
 
     noiseSource.start(now);
     noiseSource.stop(now + 0.05);
@@ -297,17 +325,21 @@ export class AudioEngine {
     duration?: number,
     synthType?: string,
     useReverb: boolean = true,
-    voiceKey?: string
+    voiceKey?: string,
+    startTime = this.audioContext.currentTime,
+    trackId?: string
   ): void {
-    if (this.audioContext.state !== 'running') {
+    if (this.playbackContext && this.playbackContext.state !== 'running') {
       void this.resumeContext();
     }
 
+    const now = startTime;
+    const track = trackId === undefined ? undefined : this.trackOutputs.get(trackId);
+    const output = track?.dry ?? this.masterGainNode;
     const activeSynth = synthType || this.synthType;
 
     // Special drum percussion routing
     if (activeSynth === 'drum') {
-      const now = this.audioContext.currentTime;
       const normalizedNote = note.toUpperCase();
 
       if (
@@ -316,24 +348,24 @@ export class AudioEngine {
         normalizedNote === 'KICK' ||
         normalizedNote === 'BD'
       ) {
-        this.playKick(now, velocity);
+        this.playKick(now, velocity, output);
       } else if (
         normalizedNote.startsWith('D2') ||
         normalizedNote.startsWith('D3') ||
         normalizedNote === 'SNARE' ||
         normalizedNote === 'SD'
       ) {
-        this.playSnare(now, velocity);
+        this.playSnare(now, velocity, output);
       } else if (
         normalizedNote.startsWith('F#') ||
         normalizedNote.startsWith('G#') ||
         normalizedNote === 'HIHAT' ||
         normalizedNote === 'HH'
       ) {
-        this.playHihat(now, velocity);
+        this.playHihat(now, velocity, output);
       } else {
         // Default short drum click
-        this.playHihat(now, velocity * 0.5);
+        this.playHihat(now, velocity * 0.5, output);
       }
       return;
     }
@@ -342,7 +374,7 @@ export class AudioEngine {
     const activeKey = voiceKey || `${activeSynth}:${note}`;
 
     // Stop existing note for this specific voice if playing
-    this.stopNote(activeKey);
+    if (this.playbackContext) this.stopNote(activeKey);
 
     const frequency = this.getFrequency(note);
     const oscillator = this.createOscillator(frequency, activeSynth);
@@ -379,7 +411,7 @@ export class AudioEngine {
       : 1.0;
     const volume = Math.pow(velocity, 2) * 0.3 * synthGainMultiplier;
 
-    const now = this.audioContext.currentTime;
+
     let lastNode: AudioNode = gainNode;
 
     if (activeSynth === 'piano') {
@@ -419,7 +451,7 @@ export class AudioEngine {
       thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
       thump.connect(thumpFilter);
       thumpFilter.connect(thumpGain);
-      thumpGain.connect(this.masterGainNode);
+      thumpGain.connect(output);
       thump.start(now);
       thump.stop(now + 0.02);
     } else if (activeSynth === 'organ') {
@@ -463,7 +495,7 @@ export class AudioEngine {
       puffGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
       puff.connect(puffFilter);
       puffFilter.connect(puffGain);
-      puffGain.connect(this.masterGainNode);
+      puffGain.connect(output);
       puff.start(now);
       puff.stop(now + 0.06);
     } else if (activeSynth === 'flute') {
@@ -507,7 +539,7 @@ export class AudioEngine {
       chiffGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
       chiff.connect(chiffFilter);
       chiffFilter.connect(chiffGain);
-      chiffGain.connect(this.masterGainNode);
+      chiffGain.connect(output);
       chiff.start(now);
       chiff.stop(now + 0.09);
 
@@ -535,7 +567,7 @@ export class AudioEngine {
       filterDepth.connect(toneFilter.frequency);
 
       lfo.start(now);
-      this.lfos.set(activeKey, lfo);
+      if (this.playbackContext) this.lfos.set(activeKey, lfo);
       if (duration) {
         lfo.stop(now + (duration / 1000) + adsr.release);
       }
@@ -554,7 +586,7 @@ export class AudioEngine {
       lfo.connect(lfoGain);
       lfoGain.connect(oscillator.frequency);
       lfo.start(now);
-      this.lfos.set(activeKey, lfo);
+      if (this.playbackContext) this.lfos.set(activeKey, lfo);
       if (duration) {
         lfo.stop(now + (duration / 1000) + adsr.release);
       }
@@ -613,7 +645,7 @@ export class AudioEngine {
       scratchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
       scratchSource.connect(scratchFilter);
       scratchFilter.connect(scratchGain);
-      scratchGain.connect(this.masterGainNode);
+      scratchGain.connect(output);
       scratchSource.start(now);
       scratchSource.stop(now + 0.08);
     } else if (activeSynth === 'sine') {
@@ -643,10 +675,10 @@ export class AudioEngine {
       lastNode.connect(dryGain);
       lastNode.connect(wetGain);
 
-      dryGain.connect(this.masterGainNode);
-      wetGain.connect(this.reverbNode);
+      dryGain.connect(output);
+      wetGain.connect(track?.wet ?? this.reverbNode);
     } else {
-      lastNode.connect(this.masterGainNode);
+      lastNode.connect(output);
     }
 
     // ADSR envelope
@@ -691,9 +723,11 @@ export class AudioEngine {
       oscs.forEach(osc => osc.start(now));
     }
 
-    this.oscillators.set(activeKey, oscs);
-    this.gainNodes.set(activeKey, gainNode);
-    this.noteReleases.set(activeKey, Math.max(0.001, adsr.release));
+    if (this.playbackContext) {
+      this.oscillators.set(activeKey, oscs);
+      this.gainNodes.set(activeKey, gainNode);
+      this.noteReleases.set(activeKey, Math.max(0.001, adsr.release));
+    }
   }
 
   stopNote(identifier: string): void {
@@ -766,10 +800,10 @@ export class AudioEngine {
   async resumeContext(): Promise<void> {
     // iOS Safari can move a context to "interrupted" when audio output is
     // paused by the OS. Resume every non-running state from the current gesture.
-    if (this.audioContext.state !== 'running') {
+    if (this.playbackContext && this.playbackContext.state !== 'running') {
       try {
         this.setPlaybackAudioSession();
-        await this.audioContext.resume();
+        await this.playbackContext.resume();
       } catch (error) {
         console.warn('Could not resume audio context:', error);
       }
@@ -798,7 +832,8 @@ export class AudioEngine {
 
   // For recording/playback functionality
   async recordAudio(durationMs: number): Promise<AudioBuffer> {
-    const mediaStreamDestination = this.audioContext.createMediaStreamDestination();
+    if (!this.playbackContext) throw new Error('Recording requires a live audio context.');
+    const mediaStreamDestination = this.playbackContext.createMediaStreamDestination();
     this.masterGainNode.connect(mediaStreamDestination);
 
     const mediaRecorder = new MediaRecorder(mediaStreamDestination.stream);
@@ -826,8 +861,8 @@ export class AudioEngine {
     this.stopMetronome();
     this.stopAllNotes();
 
-    if (this.audioContext.state !== 'closed') {
-      this.audioContext.close();
+    if (this.playbackContext && this.playbackContext.state !== 'closed') {
+      void this.playbackContext.close();
     }
   }
 }

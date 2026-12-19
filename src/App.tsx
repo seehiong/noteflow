@@ -9,6 +9,7 @@ import { sampleSongs } from './data/sampleSongs';
 import { Volume2, Activity } from 'lucide-react';
 import { normalizeNote } from './utils/musicUtils';
 import { NoteEditor, compileNotation } from './components/NoteEditor';
+import { renderSongAudio, type AudioExportOptions } from './utils/renderSongAudio';
 import { MidiConsole, ConsoleLog } from './components/MidiConsole';
 import { AIAssistant } from './components/AIAssistant';
 import { MidiRecorder } from './utils/MidiRecorder';
@@ -60,6 +61,8 @@ const generateDefaultKeyboardMapping = (): KeyboardMapping => {
 function App() {
   const [activeNotes, setActiveNotes] = useState<Set<string>>(new Set());
   const [currentSong, setCurrentSong] = useState<string>('Twinkle Twinkle Star');
+  const [isExportingAudio, setIsExportingAudio] = useState(false);
+  const [audioExportError, setAudioExportError] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentNoteIndex, setCurrentNoteIndex] = useState(0);
@@ -154,6 +157,12 @@ function App() {
       title: currentSong ? currentSong.replace(/([A-Z])/g, ' $1').trim() : 'Custom Song Workspace'
     };
   }, [code, currentSong]);
+
+  useEffect(() => {
+    for (const track of compiledSongData?.tracks ?? []) {
+      audioEngineRef.current?.setTrackVolume(track.id, track.volume);
+    }
+  }, [audioEngineRef, compiledSongData]);
 
   const playNote = useCallback((rawNote: string, duration?: number, velocity: number = 0.7, origin: string = 'Virtual Key') => {
     if (!audioEngineRef.current) return;
@@ -309,6 +318,7 @@ function App() {
   useEffect(() => {
     if (currentSong && sampleSongs[currentSong]) {
       const song = sampleSongs[currentSong];
+      if (song.bpm !== undefined) setMetronomeBPM(song.bpm);
 
       // Load raw lines for multi-track notation or compile arrays for standard format
       if (song.notes.length > 0 && song.notes[0].startsWith('T')) {
@@ -370,7 +380,7 @@ function App() {
             setActiveNotes(prev => new Set(prev).add(normalized));
 
             if (!isMuted) {
-              audioEngineRef.current?.playNote(noteEvent.note, 0.7, durationMs, track.synthType, true, `${track.id}:${noteEvent.note}`);
+              audioEngineRef.current?.playNote(noteEvent.note, 0.7, durationMs, track.synthType, true, `${track.id}:${noteEvent.note}`, undefined, track.id);
             }
 
             // Release the key visually slightly before the next note starts (articulation gap)
@@ -411,6 +421,35 @@ function App() {
 
     playbackTimeoutsRef.current = timeouts;
   }, [audioEngineRef, isMuted, metronomeBPM, addConsoleLog]);
+
+  const handleExportAudio = async (options: AudioExportOptions) => {
+    setAudioExportError('');
+    const song = compileNotation(code, synthType);
+    if (song.error) {
+      setAudioExportError(`Line ${song.error.line}: ${song.error.message}`);
+      return;
+    }
+
+    setIsExportingAudio(true);
+    try {
+      const audio = await renderSongAudio(song, {
+        bpm: metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel,
+      }, options);
+      const url = URL.createObjectURL(audio);
+      const link = document.createElement('a');
+      link.href = url;
+      const filename = currentSong.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+      link.download = `${filename || 'noteflow'}${options.loopReady ? '_loop' : ''}.${options.format}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setAudioExportError(error instanceof Error ? error.message : 'Could not render the audio file.');
+    } finally {
+      setIsExportingAudio(false);
+    }
+  };
 
   const handleTogglePlay = () => {
     if (isPlaying) {
@@ -578,6 +617,9 @@ function App() {
                 onCodeChange={setCode}
                 isPlaying={isPlaying}
                 isRecording={isRecording}
+                onExportAudio={handleExportAudio}
+                isExportingAudio={isExportingAudio}
+                audioExportError={audioExportError}
                 onTogglePlay={handleTogglePlay}
                 onToggleRecord={handleToggleRecord}
                 onClear={handleNewSong}
