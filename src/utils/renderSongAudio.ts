@@ -22,9 +22,18 @@ export async function renderSongAudio(
   settings: RenderSettings,
   options: AudioExportOptions,
 ): Promise<Blob> {
+  const { channels, sampleRate } = await renderSongPcm(song, settings, options.loopReady);
+  return options.format === 'ogg' ? encodeOgg(channels, sampleRate) : encodeWav(channels, sampleRate);
+}
+
+export async function renderSongPcm(
+  song: CompiledSong,
+  settings: RenderSettings,
+  loopReady: boolean,
+): Promise<{ channels: Float32Array[]; sampleRate: number }> {
   const tracks = song.tracks.filter(track => track.enabled);
   if (!tracks.some(track => track.notes.some(event => event.note !== 'rest'))) {
-    throw new Error('Add a note to an enabled track before exporting.');
+    throw new Error('Add a note to an enabled track first.');
   }
 
   const beatSeconds = 60 / settings.bpm;
@@ -41,7 +50,7 @@ export async function renderSongAudio(
   const loopFrames = Math.round(endBeat * beatSeconds * sampleRate);
   const frames = Math.ceil((endBeat * beatSeconds + tail) * sampleRate);
   if (!Number.isFinite(frames) || loopFrames < 1 || frames > sampleRate * 600) {
-    throw new Error('Audio export requires a positive duration and supports up to 10 minutes, including the audio tail.');
+    throw new Error('Audio rendering requires a positive duration and supports up to 10 minutes, including the audio tail.');
   }
 
   const context = new OfflineAudioContext(2, frames, sampleRate);
@@ -62,8 +71,7 @@ export async function renderSongAudio(
 
   const audio = await context.startRendering();
   const channels = Array.from({ length: audio.numberOfChannels }, (_, channel) => audio.getChannelData(channel));
-  const output = options.loopReady ? foldLoopTail(channels, loopFrames) : channels;
-  return options.format === 'ogg' ? encodeOgg(output, sampleRate) : encodeWav(output, sampleRate);
+  return { channels: loopReady ? foldLoopTail(channels, loopFrames) : channels, sampleRate };
 }
 
 function foldLoopTail(channels: Float32Array[], frames: number): Float32Array[] {

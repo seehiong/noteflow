@@ -8,8 +8,8 @@ import { noteMapping as defaultNoteMapping } from './utils/noteMapping';
 import { sampleSongs } from './data/sampleSongs';
 import { Volume2, Activity } from 'lucide-react';
 import { normalizeNote } from './utils/musicUtils';
-import { NoteEditor, compileNotation } from './components/NoteEditor';
-import { renderSongAudio, type AudioExportOptions } from './utils/renderSongAudio';
+import { NoteEditor, compileNotation, type CompiledSong } from './components/NoteEditor';
+import { renderSongAudio, renderSongPcm, type AudioExportOptions } from './utils/renderSongAudio';
 import { MidiConsole, ConsoleLog } from './components/MidiConsole';
 import { AIAssistant } from './components/AIAssistant';
 import { MidiRecorder } from './utils/MidiRecorder';
@@ -62,7 +62,9 @@ function App() {
   const [activeNotes, setActiveNotes] = useState<Set<string>>(new Set());
   const [currentSong, setCurrentSong] = useState<string>('Twinkle Twinkle Star');
   const [isExportingAudio, setIsExportingAudio] = useState(false);
-  const [audioExportError, setAudioExportError] = useState('');
+  const [audioError, setAudioError] = useState('');
+  const [loopPreview, setLoopPreview] = useState(false);
+  const [isPreparingLoop, setIsPreparingLoop] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [currentNoteIndex, setCurrentNoteIndex] = useState(0);
@@ -90,6 +92,7 @@ function App() {
   const [keyboardMapping, setKeyboardMapping] = useState<KeyboardMapping>(generateDefaultKeyboardMapping);
 
   const playbackTimeoutsRef = useRef<number[]>([]);
+  const loopPlaybackRef = useRef<{ source?: AudioBufferSourceNode; frame?: number } | null>(null);
   const midiRecorderRef = useRef(new MidiRecorder());
 
   // Declare console logging helper
@@ -422,19 +425,118 @@ function App() {
     playbackTimeoutsRef.current = timeouts;
   }, [audioEngineRef, isMuted, metronomeBPM, addConsoleLog]);
 
+  const renderSettings = {
+    bpm: metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel,
+  };
+
+  const clearLoopPlayback = useCallback(() => {
+    const playback = loopPlaybackRef.current;
+    loopPlaybackRef.current = null;
+    if (!playback) return;
+    if (playback.frame !== undefined) cancelAnimationFrame(playback.frame);
+    playback.source?.stop();
+    playback.source?.disconnect();
+  }, []);
+
+  useEffect(() => clearLoopPlayback, [clearLoopPlayback]);
+
+  // Preview is rendered from a snapshot. Stop it when the score or mix changes.
+  useEffect(() => {
+    if (!loopPlaybackRef.current) return;
+    clearLoopPlayback();
+    setIsPreparingLoop(false);
+    setIsPlaying(false);
+    setTrackNoteIndices({});
+    setCurrentNoteIndex(0);
+    setActiveNotes(new Set());
+  }, [code, metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel, clearLoopPlayback]);
+
+  const playLoop = async (song: CompiledSong) => {
+    const engine = audioEngineRef.current;
+    if (!engine) return;
+    const playback: NonNullable<typeof loopPlaybackRef.current> = {};
+    loopPlaybackRef.current = playback;
+    setIsPlaying(true);
+    setIsPreparingLoop(true);
+    setCurrentNoteIndex(0);
+    setTrackNoteIndices({});
+    setActiveNotes(new Set());
+
+    try {
+      const resumed = engine.resumeContext();
+      const { channels, sampleRate } = await renderSongPcm(song, renderSettings, true);
+      if (loopPlaybackRef.current !== playback) return;
+      await resumed;
+      if (loopPlaybackRef.current !== playback) return;
+
+      const context = engine.audioContext;
+      if (context.state !== 'running') throw new Error('Could not start audio playback.');
+      const buffer = context.createBuffer(channels.length, channels[0].length, sampleRate);
+      channels.forEach((channel, index) => buffer.getChannelData(index).set(channel));
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(context.destination);
+      const startTime = context.currentTime;
+      source.start(startTime);
+      playback.source = source;
+      setIsPreparingLoop(false);
+
+      const tracks = song.tracks.filter(track => track.enabled).map(track => ({ track, index: -1 }));
+      const beatSeconds = 60 / renderSettings.bpm;
+      let previousBeat = -1;
+      let previousNotes = new Set<string>();
+      const followLoop = () => {
+        const beat = ((context.currentTime - startTime) % buffer.duration) / beatSeconds;
+        const indices: Record<string, number> = {};
+        const active = new Set<string>();
+        let indicesChanged = false;
+        for (const cursor of tracks) {
+          const { track, index } = cursor;
+          if (beat < previousBeat) cursor.index = -1;
+          while (track.notes[cursor.index + 1]?.beatOffset <= beat) cursor.index++;
+          if (cursor.index !== index) indicesChanged = true;
+
+          const event = track.notes[cursor.index];
+          if (!event) continue;
+          indices[track.id] = event.noteIndex;
+          const hold = Math.max(0.03, event.duration * beatSeconds - 0.045);
+          if (event.note !== 'rest' && (beat - event.beatOffset) * beatSeconds < hold) {
+            active.add(normalizeNote(event.note));
+          }
+        }
+        if (indicesChanged) {
+          setTrackNoteIndices(indices);
+          setCurrentNoteIndex(indices.T1 ?? 0);
+        }
+        if (active.size !== previousNotes.size || [...active].some(note => !previousNotes.has(note))) {
+          setActiveNotes(active);
+          previousNotes = active;
+        }
+        previousBeat = beat;
+        playback.frame = requestAnimationFrame(followLoop);
+      };
+      playback.frame = requestAnimationFrame(followLoop);
+    } catch (error) {
+      if (loopPlaybackRef.current !== playback) return;
+      clearLoopPlayback();
+      setIsPlaying(false);
+      setIsPreparingLoop(false);
+      setAudioError(error instanceof Error ? error.message : 'Could not preview the loop.');
+    }
+  };
+
   const handleExportAudio = async (options: AudioExportOptions) => {
-    setAudioExportError('');
+    setAudioError('');
     const song = compileNotation(code, synthType);
     if (song.error) {
-      setAudioExportError(`Line ${song.error.line}: ${song.error.message}`);
+      setAudioError(`Line ${song.error.line}: ${song.error.message}`);
       return;
     }
 
     setIsExportingAudio(true);
     try {
-      const audio = await renderSongAudio(song, {
-        bpm: metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel,
-      }, options);
+      const audio = await renderSongAudio(song, renderSettings, options);
       const url = URL.createObjectURL(audio);
       const link = document.createElement('a');
       link.href = url;
@@ -445,7 +547,7 @@ function App() {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      setAudioExportError(error instanceof Error ? error.message : 'Could not render the audio file.');
+      setAudioError(error instanceof Error ? error.message : 'Could not render the audio file.');
     } finally {
       setIsExportingAudio(false);
     }
@@ -453,6 +555,8 @@ function App() {
 
   const handleTogglePlay = () => {
     if (isPlaying) {
+      clearLoopPlayback();
+      setIsPreparingLoop(false);
       if (playbackTimeoutsRef.current) {
         playbackTimeoutsRef.current.forEach(clearTimeout);
         playbackTimeoutsRef.current = [];
@@ -467,13 +571,18 @@ function App() {
       }
       addConsoleLog('system', 'Playback stopped.');
     } else {
+      setAudioError('');
       const result = compileNotation(code, synthType);
       if (result.error) {
         addConsoleLog('error', `Compile failed: ${result.error.message}`);
         return;
       }
       setIsPracticeMode(false);
-      playSong(result);
+      if (loopPreview && !isMuted && !isRecording) {
+        void playLoop(result);
+      } else {
+        playSong(result);
+      }
     }
   };
 
@@ -482,9 +591,13 @@ function App() {
     setIsMuted(newMutedState);
 
     if (newMutedState && compiledSongData) {
+      clearLoopPlayback();
+      setIsPreparingLoop(false);
       setIsPracticeMode(true);
       setIsPlaying(false);
       setCurrentNoteIndex(0);
+      setTrackNoteIndices({});
+      setActiveNotes(new Set());
       if (playbackTimeoutsRef.current) {
         playbackTimeoutsRef.current.forEach(clearTimeout);
         playbackTimeoutsRef.current = [];
@@ -497,23 +610,31 @@ function App() {
   };
 
   const handleSongSelect = (songName: string) => {
+    clearLoopPlayback();
+    setIsPreparingLoop(false);
     if (playbackTimeoutsRef.current) {
       playbackTimeoutsRef.current.forEach(clearTimeout);
       playbackTimeoutsRef.current = [];
     }
     setIsPlaying(false);
     setCurrentNoteIndex(0);
+    setTrackNoteIndices({});
+    setActiveNotes(new Set());
     setIsPracticeMode(false);
     setCurrentSong(songName);
   };
 
   const handleNewSong = () => {
+    clearLoopPlayback();
+    setIsPreparingLoop(false);
     if (playbackTimeoutsRef.current) {
       playbackTimeoutsRef.current.forEach(clearTimeout);
       playbackTimeoutsRef.current = [];
     }
     setIsPlaying(false);
     setCurrentNoteIndex(0);
+    setTrackNoteIndices({});
+    setActiveNotes(new Set());
     setIsPracticeMode(false);
     setCurrentSong('');
     setCode('// Write your new melody here\n// Use format: C4/1 D4/1 E4/1 C4/1\n\n');
@@ -619,7 +740,10 @@ function App() {
                 isRecording={isRecording}
                 onExportAudio={handleExportAudio}
                 isExportingAudio={isExportingAudio}
-                audioExportError={audioExportError}
+                audioError={audioError}
+                loopPreview={loopPreview}
+                isPreparingLoop={isPreparingLoop}
+                onLoopPreviewChange={setLoopPreview}
                 onTogglePlay={handleTogglePlay}
                 onToggleRecord={handleToggleRecord}
                 onClear={handleNewSong}

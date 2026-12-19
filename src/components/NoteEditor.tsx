@@ -374,7 +374,10 @@ interface NoteEditorProps {
   isRecording: boolean;
   onExportAudio: (options: AudioExportOptions) => void;
   isExportingAudio: boolean;
-  audioExportError: string;
+  audioError: string;
+  loopPreview: boolean;
+  isPreparingLoop: boolean;
+  onLoopPreviewChange: (enabled: boolean) => void;
   onTogglePlay: () => void;
   onToggleRecord: () => void;
   onClear: () => void;
@@ -394,7 +397,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   isRecording,
   onExportAudio,
   isExportingAudio,
-  audioExportError,
+  audioError,
+  loopPreview,
+  isPreparingLoop,
+  onLoopPreviewChange,
   onTogglePlay,
   onToggleRecord,
   onClear,
@@ -551,7 +557,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onTogglePlay}
-            disabled={!!compiled.error || (compiled.notes.length === 0 && !compiled.tracks.some(t => t.enabled !== false && t.notes.length > 0))}
+            disabled={!isPlaying && (!!compiled.error || (compiled.notes.length === 0 && !compiled.tracks.some(t => t.enabled !== false && t.notes.length > 0)))}
             className={`
               flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-md transition-all
               ${isPlaying
@@ -563,7 +569,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             {isPlaying ? (
               <>
                 <Square className="w-3.5 h-3.5" />
-                Compile & Stop
+                {isPreparingLoop ? 'Cancel Loop' : 'Compile & Stop'}
               </>
             ) : (
               <>
@@ -572,6 +578,17 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               </>
             )}
           </button>
+
+          <label className="flex items-center gap-1.5 text-xs text-slate-300" title="Repeat the loop-ready mix in Listen Mode. Changing the score or mix stops the preview.">
+            <input
+              type="checkbox"
+              checked={loopPreview}
+              disabled={isPlaying || isRecording}
+              onChange={event => onLoopPreviewChange(event.target.checked)}
+              className="accent-indigo-500"
+            />
+            Loop Preview
+          </label>
 
           <button
             onClick={onToggleRecord}
@@ -660,9 +677,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         </div>
       </div>
 
-      {audioExportError && (
+      {audioError && (
         <p role="alert" className="border-b border-slate-800 px-3 py-2 text-xs text-rose-400">
-          {audioExportError}
+          {audioError}
         </p>
       )}
 
