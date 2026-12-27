@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_render.add_argument("-o", "--output", help="Output file path (single input file only).")
     p_render.add_argument("--out-dir", help="Directory to write rendered output file(s).")
     p_render.add_argument("--format", choices=("ogg", "wav", "both"), default=None, help="Output audio format.")
-    p_render.add_argument("--engine", choices=("auto", "noteflow", "spessasynth"), default="auto", help="Sound engine override.")
+    p_render.add_argument("--engine", choices=("auto", "noteflow", "spessasynth"), default="auto", help="Sound engine override (auto uses score header, defaulting to spessasynth).")
     p_render.add_argument("--bpm", type=float, default=None, help="Tempo override (20-300 BPM).")
     loop_group = p_render.add_mutually_exclusive_group()
     loop_group.add_argument("--loop", action="store_true", help="Force seamless loop tail folding.")

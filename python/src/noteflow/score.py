@@ -22,6 +22,7 @@ ENGINES: dict[str, str] = {
 }
 
 DEFAULT_TEMPO = 120
+DEFAULT_ENGINE = "spessasynth"
 
 
 def read_score(score_text: str) -> dict[str, Any]:
@@ -78,7 +79,7 @@ def read_score(score_text: str) -> dict[str, Any]:
     if not LEVEL_RE.fullmatch(level_raw) or int(level_raw) < -20:
         raise ValueError("Give a level from -20 to 0, in dB.")
 
-    engine = head.get("engine", "noteflow")
+    engine = head.get("engine", DEFAULT_ENGINE)
     if engine not in ENGINES:
         raise ValueError(f"The sound engine is {' or '.join(ENGINES)}, not {engine}.")
 

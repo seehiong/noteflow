@@ -30,6 +30,7 @@ noteflow render song.noteflow -o song.wav
 noteflow render songs/*.noteflow --format both --out-dir dist/audio
 
 # Override tempo, loop tail folding, sound engine, or loudness level
+# (spessasynth is the default when a score omits // engine:; pass --engine noteflow for synth)
 noteflow render song.noteflow --bpm 120 --loop --engine spessasynth --level -4
 ```
 

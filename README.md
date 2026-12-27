@@ -176,6 +176,24 @@ It uses [SpessaSynth](https://github.com/spessasus/spessasynth_core) (Apache 2.0
 
 ---
 
+## 🖥️ Command-Line Interface (`noteflow-cli`)
+
+Validate, inspect, and render `.noteflow` scores to **OGG** and **WAV** from the terminal without Node.js or a repo checkout (requires Python 3.9+ and Chrome, Chromium, or Edge). Published on [PyPI](https://pypi.org/project/noteflow-cli/).
+
+```bash
+uv tool install noteflow-cli   # or: pip install noteflow-cli
+
+noteflow doctor
+noteflow check song.noteflow
+noteflow info song.noteflow
+noteflow render song.noteflow -o song.ogg
+noteflow render songs/*.noteflow --format both --out-dir dist/audio
+```
+
+See [python/README.md](python/README.md) for the Python API and maintainer build steps.
+
+---
+
 ## 🤝 Contributing
 
 1. Fork the repository

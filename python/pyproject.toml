@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "noteflow-cli"
-version = "0.1.0"
+version = "0.1.1"
 description = "Standalone CLI and Python API to validate and render NoteFlow (.noteflow) scores to OGG and WAV."
 readme = "README.md"
 license = { text = "MIT" }

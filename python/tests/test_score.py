@@ -48,6 +48,10 @@ class ReadScoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Line 1"):
             read_score(bad)
 
+    def test_default_engine_is_spessasynth(self) -> None:
+        song = read_score("T1 instrument=piano C4/1 E4/1 G4/2")
+        self.assertEqual(song["engine"], "spessasynth")
+
     def test_cli_check_and_info(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             score_path = Path(tmp) / "test.noteflow"
