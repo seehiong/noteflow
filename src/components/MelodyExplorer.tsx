@@ -43,7 +43,7 @@ export const MelodyExplorer: React.FC<MelodyExplorerProps> = ({
             `}
           >
             <Music className="w-3.5 h-3.5 text-purple-400" />
-            <span className="capitalize truncate">{songName.replace(/([A-Z])/g, ' $1').trim()}</span>
+            <span className="capitalize truncate">{songName}</span>
           </button>
         ))}
       </div>

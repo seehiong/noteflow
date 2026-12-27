@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "noteflow-cli"
+version = "0.1.0"
+description = "Standalone CLI and Python API to validate and render NoteFlow (.noteflow) scores to OGG and WAV."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [
+  { name = "Seahill Studio" },
+]
+keywords = ["noteflow", "music", "midi", "audio", "ogg", "wav", "cli", "synthesizer"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Sound/Audio",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/seehiong/noteflow"
+Repository = "https://github.com/seehiong/noteflow"
+Demo = "https://seehiong.github.io/noteflow/"
+
+[project.scripts]
+noteflow = "noteflow.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/noteflow"]
+artifacts = ["src/noteflow/assets/*"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "pyproject.toml",
+  "README.md",
+  "LICENSE",
+  "src/noteflow/**",
+  "tests/**",
+]
+artifacts = ["src/noteflow/assets/*"]

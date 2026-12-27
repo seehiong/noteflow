@@ -2,8 +2,12 @@
 
 import React from 'react';
 import { HelpCircle } from 'lucide-react';
+import { acoustic, engines, instrument, synths, type Engine } from '../utils/instruments';
 
 interface SynthSettingsProps {
+  soundEngine: Engine;
+  isLoadingEngine: boolean;
+  onEngineChange: (engine: Engine) => void;
   synthType: string;
   setSynthType: (type: string) => void;
   attack: number;
@@ -22,6 +26,9 @@ interface SynthSettingsProps {
 }
 
 export const SynthSettings: React.FC<SynthSettingsProps> = ({
+  soundEngine,
+  isLoadingEngine,
+  onEngineChange,
   synthType,
   setSynthType,
   attack,
@@ -52,6 +59,24 @@ export const SynthSettings: React.FC<SynthSettingsProps> = ({
         </button>
       </div>
 
+      {/* Sound engine: who makes the sound */}
+      <div className="space-y-1.5">
+        <label htmlFor="sound-engine" className="block text-[10px] font-mono text-slate-400 uppercase tracking-wider">Sound Engine</label>
+        <select
+          id="sound-engine"
+          value={isLoadingEngine ? 'spessasynth' : soundEngine}
+          onChange={(e) => onEngineChange(e.target.value as Engine)}
+          className="w-full bg-slate-950 border border-slate-850 rounded-lg px-2 py-1.5 text-[11px] text-slate-200 outline-none transition-colors focus:border-purple-500/50"
+        >
+          {engines.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
+        </select>
+        <p role="status" className="text-[10px] leading-normal text-slate-400">
+          {isLoadingEngine ? 'Downloading the recorded instruments, about 10 MB…'
+            : soundEngine === 'spessasynth' ? <>Sine, triangle, square and sawtooth stay synthesized. Recordings: <a className="underline" href={`${import.meta.env.BASE_URL}soundfont/LICENSE.md`} target="_blank" rel="noopener noreferrer">MuseScore General</a>.</>
+            : 'Works everything out by itself, with nothing to download.'}
+        </p>
+      </div>
+
       {/* 2-Dropdown Instrument vs Synth Selector */}
       <div className="grid grid-cols-2 gap-3">
         {/* Acoustic Instrument Selector */}
@@ -64,18 +89,14 @@ export const SynthSettings: React.FC<SynthSettingsProps> = ({
             </div>
           </div>
           <select
-            value={['piano', 'organ', 'flute', 'cello', 'violin'].includes(synthType) ? synthType : ''}
+            value={instrument(synthType).kind === 'instrument' ? synthType : ''}
             onChange={(e) => {
               if (e.target.value) setSynthType(e.target.value);
             }}
             className="w-full bg-slate-950 border border-slate-850 rounded-lg px-2 py-1.5 text-[11px] text-slate-200 outline-none transition-colors focus:border-purple-500/50"
           >
             <option value="" disabled className="text-slate-600">-- Select Instrument --</option>
-            <option value="piano">Classic Piano</option>
-            <option value="organ">Pipe Organ</option>
-            <option value="flute">Woodwind Flute</option>
-            <option value="cello">Bowed Cello</option>
-            <option value="violin">Bowed Violin</option>
+            {acoustic.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
           </select>
         </div>
 
@@ -89,18 +110,14 @@ export const SynthSettings: React.FC<SynthSettingsProps> = ({
             </div>
           </div>
           <select
-            value={['sine', 'triangle', 'square', 'sawtooth', 'drum'].includes(synthType) ? synthType : ''}
+            value={instrument(synthType).kind === 'synth' ? synthType : ''}
             onChange={(e) => {
               if (e.target.value) setSynthType(e.target.value);
             }}
             className="w-full bg-slate-950 border border-slate-850 rounded-lg px-2 py-1.5 text-[11px] text-slate-200 outline-none transition-colors focus:border-purple-500/50"
           >
             <option value="" disabled className="text-slate-600">-- Select Synth/Drums --</option>
-            <option value="sine">Sine Wave (Pure)</option>
-            <option value="triangle">Triangle Wave (Mellow)</option>
-            <option value="square">Square Wave (Chiptune)</option>
-            <option value="sawtooth">Sawtooth Wave (Lead)</option>
-            <option value="drum">Drum Kit (BD/SD/HH)</option>
+            {synths.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
           </select>
         </div>
       </div>

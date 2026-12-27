@@ -13,6 +13,8 @@ import { renderSongAudio, renderSongPcm, type AudioExportOptions } from './utils
 import { MidiConsole, ConsoleLog } from './components/MidiConsole';
 import { AIAssistant } from './components/AIAssistant';
 import { MidiRecorder } from './utils/MidiRecorder';
+import { instrument } from './utils/instruments';
+import { place, touch } from './utils/performance';
 
 // Imported components & custom hooks
 import { SynthSettings } from './components/SynthSettings';
@@ -58,9 +60,21 @@ const generateDefaultKeyboardMapping = (): KeyboardMapping => {
   return mapping;
 };
 
+const STARTER = 'Twinkle (Simple)';
+
+// The work from last time. It has a song's name only while it is still that song: picking a song loads it over the workspace.
+function lastWork(): { code: string; song: string; bpm: number } {
+  const code = localStorage.getItem('noteflow_workspace');
+  if (!code) return { code: sampleSongs[STARTER].notes.join('\n'), song: STARTER, bpm: sampleSongs[STARTER].bpm };
+  const song = Object.keys(sampleSongs).find(name => sampleSongs[name].notes.join('\n') === code) ?? '';
+  const bpm = Number(localStorage.getItem('noteflow_bpm'));
+  return { code, song, bpm: bpm > 0 ? bpm : 120 };
+}
+
 function App() {
+  const [start] = useState(lastWork);
   const [activeNotes, setActiveNotes] = useState<Set<string>>(new Set());
-  const [currentSong, setCurrentSong] = useState<string>('Twinkle Twinkle Star');
+  const [currentSong, setCurrentSong] = useState<string>(start.song);
   const [isExportingAudio, setIsExportingAudio] = useState(false);
   const [audioError, setAudioError] = useState('');
   const [loopPreview, setLoopPreview] = useState(false);
@@ -72,19 +86,14 @@ function App() {
   const [isPracticeMode, setIsPracticeMode] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [isMetronomeOn, setIsMetronomeOn] = useState(false);
-  const [metronomeBPM, setMetronomeBPM] = useState(120);
+  const [metronomeBPM, setMetronomeBPM] = useState(start.bpm);
   const [staffExpanded, setStaffExpanded] = useState(false);
   const [staffFullscreen, setStaffFullscreen] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const [aiCollapsed, setAiCollapsed] = useState(false);
 
   // Custom states for MIDI IDE workspace
-  const [code, setCode] = useState<string>(() => {
-    const saved = localStorage.getItem('noteflow_workspace');
-    if (saved) return saved;
-    const song = sampleSongs['Twinkle Twinkle Star'];
-    return convertSongToNotation(song.notes, song.durations);
-  });
+  const [code, setCode] = useState<string>(start.code);
 
   const [logs, setLogs] = useState<ConsoleLog[]>([]);
   const [isRecording, setIsRecording] = useState(false);
@@ -107,6 +116,9 @@ function App() {
   // Hook in audio synthesis engine & parameters
   const {
     audioEngineRef,
+    soundEngine,
+    isLoadingEngine,
+    chooseEngine,
     synthType,
     setSynthType,
     attack,
@@ -157,15 +169,18 @@ function App() {
       notes: res.notes,
       durations: res.durations,
       tracks: res.tracks,
-      title: currentSong ? currentSong.replace(/([A-Z])/g, ' $1').trim() : 'Custom Song Workspace'
+      title: currentSong || 'Custom Song Workspace'
     };
   }, [code, currentSong]);
 
   useEffect(() => {
-    for (const track of compiledSongData?.tracks ?? []) {
-      audioEngineRef.current?.setTrackVolume(track.id, track.volume);
+    const tracks = compiledSongData?.tracks ?? [];
+    const playing = tracks.filter(track => track.enabled).length;
+    for (const track of tracks) {
+      audioEngineRef.current?.setTrackVolume(track.id, track.volume, place(instrument(track.synthType).pan, playing));
+      audioEngineRef.current?.prepare(track.synthType, track.notes.map(event => event.note));
     }
-  }, [audioEngineRef, compiledSongData]);
+  }, [audioEngineRef, compiledSongData, soundEngine]);
 
   const playNote = useCallback((rawNote: string, duration?: number, velocity: number = 0.7, origin: string = 'Virtual Key') => {
     if (!audioEngineRef.current) return;
@@ -248,6 +263,10 @@ function App() {
   useEffect(() => {
     localStorage.setItem('noteflow_workspace', code);
   }, [code]);
+
+  useEffect(() => {
+    localStorage.setItem('noteflow_bpm', String(metronomeBPM));
+  }, [metronomeBPM]);
 
   // Metronome listeners
   useEffect(() => {
@@ -383,7 +402,9 @@ function App() {
             setActiveNotes(prev => new Set(prev).add(normalized));
 
             if (!isMuted) {
-              audioEngineRef.current?.playNote(noteEvent.note, 0.7, durationMs, track.synthType, true, `${track.id}:${noteEvent.note}`, undefined, track.id);
+              const engine = audioEngineRef.current;
+              const { velocity, delay } = touch(track.id, noteEvent.noteIndex, noteEvent.beatOffset, track.synthType === 'drum');
+              engine?.playNote(noteEvent.note, velocity, durationMs, track.synthType, true, `${track.id}:${noteEvent.note}`, engine.audioContext.currentTime + delay, track.id);
             }
 
             // Release the key visually slightly before the next note starts (articulation gap)
@@ -426,7 +447,7 @@ function App() {
   }, [audioEngineRef, isMuted, metronomeBPM, addConsoleLog]);
 
   const renderSettings = {
-    bpm: metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel,
+    bpm: metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel, soundEngine,
   };
 
   const clearLoopPlayback = useCallback(() => {
@@ -449,7 +470,7 @@ function App() {
     setTrackNoteIndices({});
     setCurrentNoteIndex(0);
     setActiveNotes(new Set());
-  }, [code, metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel, clearLoopPlayback]);
+  }, [code, metronomeBPM, synthType, attack, decay, sustain, release, volume, reverbLevel, soundEngine, clearLoopPlayback]);
 
   const playLoop = async (song: CompiledSong) => {
     const engine = audioEngineRef.current;
@@ -710,6 +731,9 @@ function App() {
           />
 
           <SynthSettings
+            soundEngine={soundEngine}
+            isLoadingEngine={isLoadingEngine}
+            onEngineChange={chooseEngine}
             synthType={synthType}
             setSynthType={setSynthType}
             attack={attack}

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Sparkles, Key, Plus, Check } from 'lucide-react';
+import { acoustic, synths } from '../utils/instruments';
 
 interface AIAssistantProps {
   code: string;
@@ -52,8 +53,8 @@ Your task is to generate or edit music written in the NoteFlow Notation (NFN) la
 1. Notes format: PitchOctave/Duration (e.g. C4/1.0, D#4/0.5, Bb3/2.0, rest/1.5)
 2. Multi-track format: Each line must start with a Track ID (e.g. T1, T2) and parameters, followed by space-separated note tokens.
 3. Parameters:
-   - For acoustic instruments: instrument=piano, instrument=organ, instrument=flute, instrument=cello, instrument=violin.
-   - For synthesizer waveforms: synth=sine, synth=triangle, synth=square, synth=sawtooth, synth=drum.
+   - For acoustic instruments: ${acoustic.map((one) => `instrument=${one.id}`).join(', ')}.
+   - For synthesizer waveforms: ${synths.map((one) => `synth=${one.id}`).join(', ')}.
    - To mute/toggle a track: track=on or track=off (default is track=on).
 4. Example NFN Code:
    T1 instrument=piano track=on E4/1 E4/1 F4/1 G4/1

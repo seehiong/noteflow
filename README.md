@@ -136,7 +136,11 @@ src/
 │   ├── useWebMidi.ts        # Browser external midi inputs handler
 │   └── useQwertyKeyboard.ts # Window keypress layout mappings
 ├── utils/              
-│   ├── AudioEngine.ts       # Web Audio synthesizer with ADSR, Reverb, and Percussion Kit
+│   ├── AudioEngine.ts       # Plays notes: volume, envelopes, tracks and room echo
+│   ├── instruments/         # One file per instrument, listed in index.ts
+│   ├── performance.ts       # Small differences in force and timing, as a player has
+│   ├── room.ts              # The echo of the room
+│   ├── renderSongAudio.ts   # WAV and OGG export
 │   ├── MidiRecorder.ts      # Live note duration quantization engine
 │   ├── musicUtils.ts        # Pitch enharmonic converters
 │   └── noteMapping.ts       # Computer QWERTY mapping configurations
@@ -144,6 +148,31 @@ src/
 │   └── sampleSongs.ts       # Built-in melodies
 └── App.tsx                  # Main IDE layout dashboard
 ```
+
+---
+
+### Change or add an instrument
+
+Each instrument is one file in `src/utils/instruments/`, with its envelope, level, place from left to right, and
+sound. To change one, edit its file. To add one, copy the closest file, give it a new `id`, and add it to the list
+in `index.ts`: scores, menus and the AI assistant all read that list.
+
+---
+
+### Sound engines
+
+**Sound Engine** in the Synthesizer Config card picks who makes the sound. Scores are the same for both.
+
+- **NoteFlow** works every sound out by itself.
+- **SpessaSynth** plays recordings of a real piano, organ, flute, cello, violin and drums. They are downloaded, about
+  10 MB, the first time it is picked. The plain waves have no recording, so they stay as they are.
+
+`src/utils/instruments/recorded.ts` holds the second engine, and `tools_internal/make-soundfont.mjs` makes its
+sound file and says how to add an instrument.
+
+It uses [SpessaSynth](https://github.com/spessasus/spessasynth_core) (Apache 2.0) and instruments from
+[MuseScore General](https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/) (MIT). Their licences are in
+`public/soundfont/`. Keep them with the sound file if you copy it.
 
 ---
 

@@ -29,3 +29,11 @@ public/dev-rootCA.cer
 
 # Local Netlify folder
 .netlify
+
+# Python CLI build artifacts and copied assets
+__pycache__/
+*.py[cod]
+python/dist/
+python/build/
+python/src/*.egg-info/
+python/src/noteflow/assets/

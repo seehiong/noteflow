@@ -1,5 +1,8 @@
 import type { CompiledSong } from '../components/NoteEditor';
 import { AudioEngine } from './AudioEngine';
+import { instrument, loadRecorded, type Engine } from './instruments';
+import { place, touch } from './performance';
+import { ROOM_SECONDS } from './room';
 
 export interface AudioExportOptions {
   format: 'wav' | 'ogg';
@@ -15,6 +18,7 @@ interface RenderSettings {
   release: number;
   volume: number;
   reverbLevel: number;
+  soundEngine?: Engine;
 }
 
 export async function renderSongAudio(
@@ -36,6 +40,9 @@ export async function renderSongPcm(
     throw new Error('Add a note to an enabled track first.');
   }
 
+  const soundEngine = settings.soundEngine ?? 'noteflow';
+  if (soundEngine === 'spessasynth') await loadRecorded();
+
   const beatSeconds = 60 / settings.bpm;
   let endBeat = 0;
   for (const track of tracks) {
@@ -45,7 +52,7 @@ export async function renderSongPcm(
   }
 
   // Allow time for instrument release, short percussion bursts and the reverb impulse.
-  const tail = Math.max(settings.release, 0.35) + (settings.reverbLevel > 0 ? 2 : 0);
+  const tail = Math.max(settings.release, 0.5) + (settings.reverbLevel > 0 ? ROOM_SECONDS : 0);
   const sampleRate = 44100;
   const loopFrames = Math.round(endBeat * beatSeconds * sampleRate);
   const frames = Math.ceil((endBeat * beatSeconds + tail) * sampleRate);
@@ -55,17 +62,19 @@ export async function renderSongPcm(
 
   const context = new OfflineAudioContext(2, frames, sampleRate);
   const engine = new AudioEngine(context);
+  engine.setSoundEngine(soundEngine);
   engine.setSynthType(settings.synthType);
   engine.setAdsr(settings.attack, settings.decay, settings.sustain, settings.release);
   engine.setMasterVolume(settings.volume);
   engine.setReverbLevel(settings.reverbLevel);
 
   for (const track of tracks) {
-    engine.setTrackVolume(track.id, track.volume);
+    engine.setTrackVolume(track.id, track.volume, place(instrument(track.synthType).pan, tracks.length));
     for (const event of track.notes) {
       if (event.note === 'rest') continue;
-      engine.playNote(event.note, 0.7, event.duration * beatSeconds * 1000,
-        track.synthType, true, undefined, event.beatOffset * beatSeconds, track.id);
+      const { velocity, delay } = touch(track.id, event.noteIndex, event.beatOffset, track.synthType === 'drum');
+      engine.playNote(event.note, velocity, event.duration * beatSeconds * 1000,
+        track.synthType, true, undefined, event.beatOffset * beatSeconds + delay, track.id);
     }
   }
 

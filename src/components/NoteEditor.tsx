@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Play, Square, Circle, Clipboard, Trash2, HelpCircle, Download, Upload } from 'lucide-react';
 
 import type { AudioExportOptions } from '../utils/renderSongAudio';
+import { acoustic, synths } from '../utils/instruments';
 
 export interface SyntaxError {
   line: number;
@@ -35,8 +36,8 @@ export interface CompiledSong {
 
 // Notation compiler function
 export const compileNotation = (text: string, activeSynthType: string = 'piano'): CompiledSong => {
-  const validInstruments = ['piano', 'organ', 'flute', 'cello', 'violin'];
-  const validSynths = ['sine', 'triangle', 'square', 'sawtooth', 'drum'];
+  const validInstruments = acoustic.map((one) => one.id);
+  const validSynths = synths.map((one) => one.id);
 
   const lines = text.split('\n');
   const tracksMap = new Map<string, CompiledTrack>();
@@ -210,7 +211,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
               token: `${key}=${val}`,
               message: validInstruments.includes(val)
                 ? `'${val}' is an acoustic instrument. Use 'instrument=${val}' instead of 'synth=${val}'.`
-                : `'${val}' is not a recognized synth waveform (sine, triangle, square, sawtooth, drum).`
+                : `'${val}' is not a recognized synth waveform (${validSynths.join(', ')}).`
             }
           };
         }
@@ -226,7 +227,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
               token: `${key}=${val}`,
               message: validSynths.includes(val)
                 ? `'${val}' is a synth waveform. Use 'synth=${val}' instead of 'instrument=${val}'.`
-                : `'${val}' is not a recognized instrument (piano, organ, flute, cello, violin).`
+                : `'${val}' is not a recognized instrument (${validInstruments.join(', ')}).`
             }
           };
         }
