@@ -17,6 +17,7 @@ export interface CompiledTrackNote {
   duration: number;
   beatOffset: number;
   noteIndex: number;
+  velocity?: number;
 }
 
 export interface CompiledTrack {
@@ -56,6 +57,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
     // Single track compilation
     const notes: string[] = [];
     const durations: number[] = [];
+    const velocities: Array<number | undefined> = [];
 
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
       const line = lines[lineIndex].trim();
@@ -79,7 +81,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
         }
 
         const parts = token.split('/');
-        if (parts.length !== 2) {
+        if (parts.length < 2 || parts.length > 3) {
           return {
             notes: [],
             durations: [],
@@ -87,7 +89,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
             error: {
               line: lineIndex + 1,
               token,
-              message: `Invalid token structure '${token}'`
+              message: `Invalid token structure '${token}'. Use pitch/duration or pitch/duration/velocity.`
             }
           };
         }
@@ -95,6 +97,23 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
         const pitch = parts[0].trim();
         const durationStr = parts[1].trim();
         const duration = parseFloat(durationStr);
+        let velocity: number | undefined;
+        if (parts.length === 3) {
+          const parsedVel = /^\d+$/.test(parts[2]) ? Number(parts[2]) : NaN;
+          if (isNaN(parsedVel) || parsedVel < 1 || parsedVel > 127) {
+            return {
+              notes: [],
+              durations: [],
+              tracks: [],
+              error: {
+                line: lineIndex + 1,
+                token,
+                message: `Invalid velocity '${parts[2].trim()}'. Must be an integer 1..127.`
+              }
+            };
+          }
+          velocity = parsedVel;
+        }
 
         const isRest = pitch.toLowerCase() === 'rest';
         const matchPitch = pitch.match(/^([A-G][#b]?\d+|kick|bd|snare|sd|hihat|hh)$/i);
@@ -142,12 +161,13 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
 
         notes.push(finalPitch);
         durations.push(duration);
+        velocities.push(velocity);
       }
     }
 
     const compiledNotes = notes.map((note, index) => {
       const beatOffset = durations.slice(0, index).reduce((a, b) => a + b, 0);
-      return { note, duration: durations[index], beatOffset, noteIndex: index };
+      return { note, duration: durations[index], beatOffset, noteIndex: index, velocity: velocities[index] };
     });
 
     const defaultTrack: CompiledTrack = {
@@ -282,7 +302,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
       }
 
       const parts = token.split('/');
-      if (parts.length !== 2) {
+      if (parts.length < 2 || parts.length > 3) {
         return {
           notes: [],
           durations: [],
@@ -290,7 +310,7 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
           error: {
             line: lineIndex + 1,
             token,
-            message: `Invalid token structure '${token}'`
+            message: `Invalid token structure '${token}'. Use pitch/duration or pitch/duration/velocity.`
           }
         };
       }
@@ -298,6 +318,23 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
       const pitch = parts[0].trim();
       const durationStr = parts[1].trim();
       const duration = parseFloat(durationStr);
+      let velocity: number | undefined;
+      if (parts.length === 3) {
+        const parsedVel = /^\d+$/.test(parts[2]) ? Number(parts[2]) : NaN;
+        if (isNaN(parsedVel) || parsedVel < 1 || parsedVel > 127) {
+          return {
+            notes: [],
+            durations: [],
+            tracks: [],
+            error: {
+              line: lineIndex + 1,
+              token,
+              message: `Invalid velocity '${parts[2].trim()}'. Must be an integer 1..127.`
+            }
+          };
+        }
+        velocity = parsedVel;
+      }
 
       const isRest = pitch.toLowerCase() === 'rest';
       const matchPitch = pitch.match(/^([A-G][#b]?\d+|kick|bd|snare|sd|hihat|hh)$/i);
@@ -350,7 +387,8 @@ export const compileNotation = (text: string, activeSynthType: string = 'piano')
         note: finalPitch,
         duration,
         beatOffset,
-        noteIndex
+        noteIndex,
+        velocity
       });
     }
   }

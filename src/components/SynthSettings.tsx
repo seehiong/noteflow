@@ -71,7 +71,7 @@ export const SynthSettings: React.FC<SynthSettingsProps> = ({
           {engines.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
         </select>
         <p role="status" className="text-[10px] leading-normal text-slate-400">
-          {isLoadingEngine ? 'Downloading the recorded instruments, about 10 MB…'
+          {isLoadingEngine ? 'Downloading the recorded instruments, about 17 MB…'
             : soundEngine === 'spessasynth' ? <>Sine, triangle, square and sawtooth stay synthesized. Recordings: <a className="underline" href={`${import.meta.env.BASE_URL}soundfont/LICENSE.md`} target="_blank" rel="noopener noreferrer">MuseScore General</a>.</>
             : 'Works everything out by itself, with nothing to download.'}
         </p>

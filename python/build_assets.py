@@ -14,7 +14,7 @@ ASSETS_DIR = HERE / "src" / "noteflow" / "assets"
 PAGE = """
 import { compileNotation } from "./src/components/NoteEditor";
 import { instrument, loadRecorded } from "./src/utils/instruments";
-import { renderSongAudio, renderSongPcm } from "./src/utils/renderSongAudio";
+import { encodePcm, renderSongPcm } from "./src/utils/renderSongAudio";
 
 const LOUDNESS = -18, PEAK = -1;
 const dB = (power) => 10 * Math.log10(power);
@@ -35,11 +35,12 @@ async function level({ channels, sampleRate }, quieter) {
     for (let at = 0; at < heard.numberOfChannels; at++) {
       for (const one of heard.getChannelData(at).subarray(start, start + size)) sum += one * one;
     }
-    blocks.push(sum / size);
+    blocks.push(sum / Math.min(size, heard.length));
   }
   const mean = (list) => list.reduce((sum, one) => sum + one, 0) / list.length;
   const gate = mean(blocks) / 10;
   const peak = channels.reduce((most, channel) => channel.reduce((high, one) => Math.max(high, Math.abs(one)), most), 0);
+  if (!peak) return 1;
   const loudBlocks = blocks.filter((one) => one >= gate);
   const activeMean = loudBlocks.length ? mean(loudBlocks) : mean(blocks);
   return 10 ** (Math.min(LOUDNESS + quieter - (dB(activeMean) - 0.7), PEAK - dB(peak * peak)) / 20);
@@ -62,19 +63,18 @@ const send = (path, body) => fetch(path, { method: "POST", body });
       synthType: "piano",
       ...instrument("piano", job.engine).adsr,
       volume: 0.7,
-      reverbLevel: 0.3,
+      reverbLevel: 0.18,
       soundEngine: job.engine,
     };
     const song = compileNotation(job.score);
     if (song.error) throw new Error(`Line ${song.error.line}: ${song.error.message}`);
     seed = 1;
-    const gain = await level(await renderSongPcm(song, { ...settings, bpm: job.bpm }, job.loop), job.level);
-    song.tracks.forEach((track) => { track.volume *= gain; });
-    seed = 1;
-    await send(
-      "/done",
-      await renderSongAudio(song, { ...settings, bpm: job.bpm }, { format: job.format, loopReady: job.loop }),
-    );
+    const pcm = await renderSongPcm(song, { ...settings, bpm: job.bpm }, job.loop);
+    const gain = await level(pcm, job.level);
+    for (const channel of pcm.channels) {
+      for (let i = 0; i < channel.length; i++) channel[i] *= gain;
+    }
+    await send("/done", await encodePcm(pcm.channels, pcm.sampleRate, job.format));
   } catch (failure) {
     await send("/failed", String(failure?.message || failure));
   }

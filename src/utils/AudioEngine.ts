@@ -1,6 +1,9 @@
 //src/utils/AudioEngine.ts
 
 import { drumFor, instrument, type Adsr, type Engine } from './instruments';
+import { bucketVelocity } from './instruments/recorded';
+import { touch } from './performance';
+import type { CompiledTrack } from '../components/NoteEditor';
 import { room } from './room';
 
 /** A note that is sounding. */
@@ -13,8 +16,10 @@ export class AudioEngine {
   private metronomeIntervalId: number | null = null;
   private metronomeGainNode: GainNode;
   private masterGainNode: GainNode;
+  private compressorNode: DynamicsCompressorNode;
   private trackOutputs = new Map<string, { dry: GainNode; wet: GainNode; pans: StereoPannerNode[] }>();
   private reverbNode: ConvolverNode | null = null;
+  private reverbHpNode: BiquadFilterNode | null = null;
 
   private setPlaybackAudioSession(): void {
     // iOS routes Web Audio through its ambient session by default, which can
@@ -30,7 +35,7 @@ export class AudioEngine {
   private synthType: string = 'piano';
   private soundEngine: Engine = 'noteflow';
   private adsr: Adsr = instrument('piano').adsr;
-  private reverbLevel: number = 0.3;
+  private reverbLevel: number = 0.18;
 
   constructor(offlineContext?: OfflineAudioContext) {
     if (offlineContext) {
@@ -42,9 +47,18 @@ export class AudioEngine {
       this.playbackContext = new AudioContextClass();
       this.audioContext = this.playbackContext;
     }
+    // Gentle master bus compressor to glue multi-track hits together without squashing dynamics.
+    this.compressorNode = this.audioContext.createDynamicsCompressor();
+    this.compressorNode.threshold.setValueAtTime(-14, this.audioContext.currentTime);
+    this.compressorNode.knee.setValueAtTime(12, this.audioContext.currentTime);
+    this.compressorNode.ratio.setValueAtTime(2.5, this.audioContext.currentTime);
+    this.compressorNode.attack.setValueAtTime(0.01, this.audioContext.currentTime);
+    this.compressorNode.release.setValueAtTime(0.18, this.audioContext.currentTime);
+    this.compressorNode.connect(this.audioContext.destination);
+
     // Create master gain node for overall volume control
     this.masterGainNode = this.audioContext.createGain();
-    this.masterGainNode.connect(this.audioContext.destination);
+    this.masterGainNode.connect(this.compressorNode);
 
     // Create dedicated gain node for metronome volume control
     this.metronomeGainNode = this.audioContext.createGain();
@@ -57,7 +71,13 @@ export class AudioEngine {
   private initializeReverb(): void {
     this.reverbNode = this.audioContext.createConvolver();
     this.reverbNode.buffer = room(this.audioContext);
-    this.reverbNode.connect(this.masterGainNode);
+    // High-pass the reverb return so room ambience never muddies kick drums or bass.
+    this.reverbHpNode = this.audioContext.createBiquadFilter();
+    this.reverbHpNode.type = 'highpass';
+    this.reverbHpNode.frequency.setValueAtTime(240, this.audioContext.currentTime);
+    this.reverbHpNode.Q.setValueAtTime(0.7, this.audioContext.currentTime);
+    this.reverbNode.connect(this.reverbHpNode);
+    this.reverbHpNode.connect(this.masterGainNode);
   }
 
   private getFrequency(note: string): number {
@@ -168,17 +188,30 @@ export class AudioEngine {
     this.trackOutputs.set(trackId, { dry: dry.gain, wet: wet.gain, pans: [dry.panner, wet.panner] });
   }
 
-  /** Where a note's sound goes: straight to its track, with a share of it into the room. */
-  private noteOutput(trackId: string | undefined, useReverb: boolean): AudioNode {
+  private reverbSendMultiplier(activeSynth: string, note: string): number {
+    if (activeSynth === 'drum') {
+      const upper = note.toUpperCase();
+      if (upper === 'KICK' || upper === 'BD') return 0.05;
+      return 0.35;
+    }
+    if (activeSynth === 'cello') return 0.55;
+    return 1.0;
+  }
+
+  /** Where a note's sound goes: straight to its track, with a frequency-clean share of it into the room. */
+  private noteOutput(trackId: string | undefined, useReverb: boolean, activeSynth: string, note: string): AudioNode {
     const track = trackId === undefined ? undefined : this.trackOutputs.get(trackId);
     const dryOutput = track?.dry ?? this.masterGainNode;
     if (!useReverb || !this.reverbNode || this.reverbLevel <= 0) return dryOutput;
 
+    const wetLevel = this.reverbLevel * this.reverbSendMultiplier(activeSynth, note);
+    if (wetLevel <= 0) return dryOutput;
+
     const out = this.audioContext.createGain();
     const dry = this.audioContext.createGain();
     const wet = this.audioContext.createGain();
-    dry.gain.value = 1 - this.reverbLevel;
-    wet.gain.value = this.reverbLevel;
+    dry.gain.value = 1 - wetLevel * 0.5;
+    wet.gain.value = wetLevel;
     out.connect(dry).connect(dryOutput);
     out.connect(wet).connect(track?.wet ?? this.reverbNode);
     return out;
@@ -201,7 +234,7 @@ export class AudioEngine {
     const activeSynth = synthType || this.synthType;
     const player = instrument(activeSynth, this.soundEngine);
     const volume = Math.pow(velocity, 2) * 0.3 * player.level;
-    const out = this.noteOutput(trackId, useReverb);
+    const out = this.noteOutput(trackId, useReverb, activeSynth, note);
     const sound = { context: this.audioContext, frequency: this.getFrequency(note), velocity, volume, start: startTime,
       seconds: duration ? duration / 1000 : undefined };
 
@@ -224,11 +257,18 @@ export class AudioEngine {
   }
 
   /** Gets a track's notes ready between other work, so that the first time each is played is not late. */
-  prepare(synthType: string, notes: string[]): void {
-    const { prepare } = instrument(synthType, this.soundEngine);
-    if (!prepare) return;
-    for (const note of new Set(notes)) {
-      if (note !== 'rest') window.setTimeout(() => prepare(this.audioContext, this.getFrequency(note)));
+  prepare(track: CompiledTrack): void {
+    const { prepare } = instrument(track.synthType, this.soundEngine);
+    if (!prepare || !track.enabled) return;
+    const seen = new Set<string>();
+    for (const event of track.notes) {
+      if (event.note === 'rest') continue;
+      const { velocity } = touch(track.id, event.noteIndex, event.beatOffset, false, event.note, event.velocity);
+      const layer = bucketVelocity(velocity);
+      const key = event.note + ':' + layer;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      window.setTimeout(() => prepare(this.audioContext, this.getFrequency(event.note), layer));
     }
   }
 
@@ -237,7 +277,8 @@ export class AudioEngine {
     const attackEnd = start + Math.max(0.001, adsr.attack);
     const decay = Math.max(0.001, adsr.decay);
     const decayEnd = attackEnd + decay;
-    const sustain = Math.max(0.001, volume * adsr.sustain);
+    const floor = Math.max(1e-8, Math.min(0.001, volume * 0.01));
+    const sustain = Math.max(floor, volume * adsr.sustain);
     level.setValueAtTime(0, start);
     level.linearRampToValueAtTime(volume, attackEnd);
     if (!duration) {
@@ -253,9 +294,9 @@ export class AudioEngine {
       level.setValueAtTime(sustain, releaseStart);
     } else if (releaseStart > attackEnd) {
       // It ends while still falling: go on to where the fall would be by then, to avoid a click.
-      level.exponentialRampToValueAtTime(Math.max(0.001, volume * Math.pow(sustain / volume, (releaseStart - attackEnd) / decay)), releaseStart);
+      level.exponentialRampToValueAtTime(Math.max(floor, volume * Math.pow(sustain / volume, (releaseStart - attackEnd) / decay)), releaseStart);
     }
-    level.exponentialRampToValueAtTime(0.001, end);
+    level.exponentialRampToValueAtTime(floor, end);
     return end;
   }
 

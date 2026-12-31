@@ -5,16 +5,54 @@
 
 import { seeded } from './instruments/parts';
 
-export interface Touch { velocity: number; delay: number }
+export interface Touch { velocity: number; delay: number; lengthScale: number }
 
-export function touch(trackId: string, noteIndex: number, beat: number, drums: boolean): Touch {
+export function touch(
+  trackId: string,
+  noteIndex: number,
+  beat: number,
+  drums: boolean,
+  noteName = '',
+  explicitVelocity?: number,
+): Touch {
   const random = seeded((Number(trackId.replace(/\D/g, '')) || 0) * 7919 + noteIndex);
   random();
+  const r1 = random();
+  const r2 = random();
+  const r3 = random();
+
+  const barBeat = ((beat % 4) + 4) % 4;
   const off = Math.abs(beat - Math.round(beat));
-  const lean = off < 0.01 ? 0.03 : Math.abs(off - 0.5) < 0.01 ? -0.03 : -0.05;
+  const isDownbeat = barBeat < 0.01;
+  const isOnBeat = off < 0.01;
+  const isHalfBeat = Math.abs(off - 0.5) < 0.01;
+
+  let velocity: number;
+  if (explicitVelocity !== undefined) {
+    velocity = explicitVelocity / 127;
+  } else if (drums) {
+    const upper = noteName.toUpperCase();
+    if (upper === 'KICK' || upper === 'BD') {
+      velocity = (isDownbeat ? 0.92 : 0.86) + (r1 - 0.5) * 0.06;
+    } else if (upper === 'SNARE' || upper === 'SD') {
+      velocity = (isOnBeat ? 0.86 : 0.78) + (r1 - 0.5) * 0.08;
+    } else {
+      // Accent on-beat hi-hats so they groove instead of sounding like a machine gun.
+      const accent = isOnBeat ? 0.68 : 0.46;
+      velocity = accent + (r1 - 0.5) * 0.1;
+    }
+  } else {
+    const lean = isDownbeat ? 0.1 : isOnBeat ? 0.03 : isHalfBeat ? -0.08 : -0.14;
+    velocity = 0.72 + lean + (r1 - 0.5) * 0.14;
+  }
+
+  const delaySpread = drums ? 0.005 : (isOnBeat ? 0.01 : 0.016);
+  const lengthScale = drums ? 1.0 : 0.9 + r3 * 0.12;
+
   return {
-    velocity: 0.7 + lean + (random() - 0.5) * (drums ? 0.06 : 0.1),
-    delay: random() * (drums ? 0.004 : 0.012),  // Seconds.
+    velocity,
+    delay: r2 * delaySpread,  // Seconds.
+    lengthScale,
   };
 }
 

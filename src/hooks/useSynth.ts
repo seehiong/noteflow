@@ -16,7 +16,7 @@ export const useSynth = (
   const [decay, setDecay] = useState<number>(instrument('piano').adsr.decay);
   const [sustain, setSustain] = useState<number>(instrument('piano').adsr.sustain);
   const [release, setRelease] = useState<number>(instrument('piano').adsr.release);
-  const [reverbLevel, setReverbLevel] = useState<number>(0.3);
+  const [reverbLevel, setReverbLevel] = useState<number>(0.18);
   const [volume, setVolume] = useState(0.7);
   const [soundEngine, setSoundEngine] = useState<Engine>('noteflow');
   const [isLoadingEngine, setIsLoadingEngine] = useState(false);
@@ -27,7 +27,7 @@ export const useSynth = (
     wantedEngineRef.current = engine;
     if (engine === 'spessasynth') {
       setIsLoadingEngine(true);
-      addConsoleLog('system', 'Loading the recorded instruments (about 10 MB the first time)...');
+      addConsoleLog('system', 'Loading the recorded instruments (about 17 MB the first time)...');
       try {
         await loadRecorded();
       } catch (error) {
@@ -46,7 +46,8 @@ export const useSynth = (
   }, [addConsoleLog]);
 
   useEffect(() => {
-    if (localStorage.getItem(ENGINE_KEY) === 'spessasynth') void chooseEngine('spessasynth');
+    const saved = localStorage.getItem(ENGINE_KEY);
+    if (saved === null || saved === 'spessasynth') void chooseEngine('spessasynth');
   }, [chooseEngine]);
 
   useEffect(() => {
@@ -87,7 +88,7 @@ export const useSynth = (
     setDecay(instrument('piano', soundEngine).adsr.decay);
     setSustain(instrument('piano', soundEngine).adsr.sustain);
     setRelease(instrument('piano', soundEngine).adsr.release);
-    setReverbLevel(0.3);
+    setReverbLevel(0.18);
     setVolume(0.7);
     addConsoleLog('system', 'Reset synthesizer parameters to default settings.');
   }, [addConsoleLog, soundEngine]);

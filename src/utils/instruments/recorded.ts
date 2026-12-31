@@ -13,17 +13,34 @@ import { violin } from './violin';
 
 const RATE = 44100;
 const BLOCK = 128;  // SpessaSynth works in blocks of this many samples.
-const VELOCITY = 80;  // Every note is made at this force and then turned up or down. See make-soundfont.mjs.
+const VELOCITY_BUCKETS = [48, 76, 100, 122] as const;  // Real SoundFont velocity layers: warm/soft to bright/loud.
 const HELD_SECONDS = 15;  // For a key held down live: nobody knows yet when it will end.
 const STEP_SECONDS = 4;  // Notes are made in these lengths, so that one is used for many.
-const NOTES_KEPT = 80;
+const CACHE_LIMIT = 96 * 1024 * 1024;
+let cachedBytes = 0;
+const referenceEnergy = new Map<string, number>();
+const bytes = (buffer: AudioBuffer) => buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT;
 const DRUM_CHANNEL = 9;
+
+export function bucketVelocity(velocity: number): number {
+  const midi = Math.max(1, Math.min(127, Math.round(velocity * 127)));
+  let best: number = VELOCITY_BUCKETS[0];
+  let bestDist = Math.abs(midi - best);
+  for (let i = 1; i < VELOCITY_BUCKETS.length; i++) {
+    const d = Math.abs(midi - VELOCITY_BUCKETS[i]);
+    if (d < bestDist) {
+      best = VELOCITY_BUCKETS[i];
+      bestDist = d;
+    }
+  }
+  return best;
+}
 
 let synth: SpessaSynthProcessor | undefined;
 let loading: Promise<void> | undefined;
 const notes = new Map<string, AudioBuffer>();
 
-/** Fetches the engine and its recordings, about 10 MB, the first time it is asked for. */
+/** Fetches the engine and its recordings, about 17 MB, the first time it is asked for. */
 export function loadRecorded(): Promise<void> {
   loading ??= (async () => {
     const [{ SoundBankLoader, SpessaSynthProcessor }, response] = await Promise.all([
@@ -45,10 +62,29 @@ export function loadRecorded(): Promise<void> {
 
 export const recordedReady = () => synth !== undefined;
 
-/** One key of one instrument, at least this long. */
-function take(channel: number, program: number, key: number, seconds: number): AudioBuffer {
+function energy(left: Float32Array, right: Float32Array, frames: number) {
+  let sum = 0;
+  for (let i = 0; i < frames; i++) sum += left[i] ** 2 + right[i] ** 2;
+  return sum;
+}
+
+function renderLayer(channel: number, program: number, key: number, vel: number, frames: number) {
   if (!synth) throw new Error('The recorded instruments are not loaded.');
-  const name = `${channel}:${program}:${key}`;
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  synth.stopAll(true);
+  if (channel !== DRUM_CHANNEL) synth.programChange(channel, program);
+  synth.noteOn(channel, key, vel);
+  for (let at = 0; at < frames; at += BLOCK) synth.process(left, right, at, BLOCK);
+  synth.stopAll(true);
+
+  return [left, right] as const;
+}
+
+/** One key of one instrument at a velocity layer, at least this long. */
+function take(channel: number, program: number, key: number, seconds: number, vel: number): AudioBuffer {
+  if (!synth) throw new Error('The recorded instruments are not loaded.');
+  const name = `${channel}:${program}:${key}:${vel}`;
   const found = notes.get(name);
   if (found && found.duration >= seconds) {
     notes.delete(name);  // Put back last, so the note unused for longest is the first to go.
@@ -57,20 +93,40 @@ function take(channel: number, program: number, key: number, seconds: number): A
   }
 
   const frames = Math.ceil((Math.ceil(seconds / STEP_SECONDS) * STEP_SECONDS * RATE) / BLOCK) * BLOCK;
-  const left = new Float32Array(frames);
-  const right = new Float32Array(frames);
-  synth.stopAll(true);
-  if (channel !== DRUM_CHANNEL) synth.programChange(channel, program);
-  synth.noteOn(channel, key, VELOCITY);
-  for (let at = 0; at < frames; at += BLOCK) synth.process(left, right, at, BLOCK);
-  synth.stopAll(true);
+  const [left, right] = renderLayer(channel, program, key, vel, frames);
+  // Match the first half-second to the original velocity-80 calibration.
+  // The envelope then controls loudness once, while layers retain their timbre.
+  const id = [channel, program, key].join(':');
+  const windowFrames = 173 * BLOCK;
+  let reference = referenceEnergy.get(id);
+  if (reference === undefined) {
+    reference = energy(...renderLayer(channel, program, key, 80, windowFrames), windowFrames);
+    referenceEnergy.set(id, reference);
+  }
+  const actual = energy(left, right, windowFrames);
+  if (actual && reference) {
+    const scale = Math.sqrt(reference / actual);
+    for (let i = 0; i < frames; i++) {
+      left[i] *= scale;
+      right[i] *= scale;
+    }
+  }
 
   const wide = left.some((one, at) => one !== right[at]);  // Only the piano is recorded in stereo.
   const buffer = new AudioBuffer({ length: frames, numberOfChannels: wide ? 2 : 1, sampleRate: RATE });
   buffer.copyToChannel(left, 0);
   if (wide) buffer.copyToChannel(right, 1);
-  notes.delete(name);
-  if (notes.size >= NOTES_KEPT) notes.delete(notes.keys().next().value as string);
+  if (bytes(buffer) > CACHE_LIMIT) return buffer;
+  if (found) {
+    cachedBytes -= bytes(found);
+    notes.delete(name);
+  }
+  cachedBytes += bytes(buffer);
+  while (cachedBytes > CACHE_LIMIT) {
+    const [oldest, entry] = notes.entries().next().value!;
+    cachedBytes -= bytes(entry);
+    notes.delete(oldest);
+  }
   notes.set(name, buffer);
   return buffer;
 }
@@ -85,10 +141,11 @@ function recording(twin: Instrument, program: number, level: number, release: nu
     ...twin,
     adsr,
     level,
-    prepare: (_context, frequency) => { take(0, program, keyFor(frequency), STEP_SECONDS); },
-    play({ context, frequency, start, seconds }, envelope, out) {
+    prepare: (_context, frequency, layer) => { take(0, program, keyFor(frequency), STEP_SECONDS, layer); },
+    play({ context, frequency, velocity, start, seconds }, envelope, out) {
+      const vel = bucketVelocity(velocity);
       const source = context.createBufferSource();
-      source.buffer = take(0, program, keyFor(frequency), seconds === undefined ? HELD_SECONDS : seconds + adsr.release);
+      source.buffer = take(0, program, keyFor(frequency), seconds === undefined ? HELD_SECONDS : seconds + adsr.release, vel);
       source.connect(envelope);
       envelope.connect(out);
       source.start(start);
@@ -108,9 +165,10 @@ export const recorded: Instrument[] = [
 
 const DRUM_LEVELS: Record<36 | 38 | 42, number> = { 36: 64, 38: 88, 42: 36 };
 export function recordedDrum(key: 36 | 38 | 42): (note: Note, out: AudioNode) => void {
-  return ({ context, start, volume }, out) => {
+  return ({ context, start, velocity, volume }, out) => {
+    const vel = bucketVelocity(velocity);
     const source = context.createBufferSource();
-    source.buffer = take(DRUM_CHANNEL, 0, key, 1);
+    source.buffer = take(DRUM_CHANNEL, 0, key, 1, vel);
     const gain = context.createGain();
     gain.gain.value = volume * DRUM_LEVELS[key];
     source.connect(gain).connect(out);

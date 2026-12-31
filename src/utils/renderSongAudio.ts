@@ -27,7 +27,11 @@ export async function renderSongAudio(
   options: AudioExportOptions,
 ): Promise<Blob> {
   const { channels, sampleRate } = await renderSongPcm(song, settings, options.loopReady);
-  return options.format === 'ogg' ? encodeOgg(channels, sampleRate) : encodeWav(channels, sampleRate);
+  return encodePcm(channels, sampleRate, options.format);
+}
+
+export function encodePcm(channels: Float32Array[], sampleRate: number, format: AudioExportOptions['format']): Promise<Blob> | Blob {
+  return format === 'ogg' ? encodeOgg(channels, sampleRate) : encodeWav(channels, sampleRate);
 }
 
 export async function renderSongPcm(
@@ -72,8 +76,15 @@ export async function renderSongPcm(
     engine.setTrackVolume(track.id, track.volume, place(instrument(track.synthType).pan, tracks.length));
     for (const event of track.notes) {
       if (event.note === 'rest') continue;
-      const { velocity, delay } = touch(track.id, event.noteIndex, event.beatOffset, track.synthType === 'drum');
-      engine.playNote(event.note, velocity, event.duration * beatSeconds * 1000,
+      const { velocity, delay, lengthScale } = touch(
+        track.id,
+        event.noteIndex,
+        event.beatOffset,
+        track.synthType === 'drum',
+        event.note,
+        event.velocity,
+      );
+      engine.playNote(event.note, velocity, event.duration * beatSeconds * 1000 * lengthScale,
         track.synthType, true, undefined, event.beatOffset * beatSeconds + delay, track.id);
     }
   }

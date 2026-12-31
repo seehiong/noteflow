@@ -165,7 +165,7 @@ in `index.ts`: scores, menus and the AI assistant all read that list.
 
 - **NoteFlow** works every sound out by itself.
 - **SpessaSynth** plays recordings of a real piano, organ, flute, cello, violin and drums. They are downloaded, about
-  10 MB, the first time it is picked. The plain waves have no recording, so they stay as they are.
+  17 MB, the first time it is picked. The plain waves have no recording, so they stay as they are.
 
 `src/utils/instruments/recorded.ts` holds the second engine, and `tools_internal/make-soundfont.mjs` makes its
 sound file and says how to add an instrument.

@@ -178,7 +178,7 @@ function App() {
     const playing = tracks.filter(track => track.enabled).length;
     for (const track of tracks) {
       audioEngineRef.current?.setTrackVolume(track.id, track.volume, place(instrument(track.synthType).pan, playing));
-      audioEngineRef.current?.prepare(track.synthType, track.notes.map(event => event.note));
+      audioEngineRef.current?.prepare(track);
     }
   }, [audioEngineRef, compiledSongData, soundEngine]);
 
@@ -403,8 +403,24 @@ function App() {
 
             if (!isMuted) {
               const engine = audioEngineRef.current;
-              const { velocity, delay } = touch(track.id, noteEvent.noteIndex, noteEvent.beatOffset, track.synthType === 'drum');
-              engine?.playNote(noteEvent.note, velocity, durationMs, track.synthType, true, `${track.id}:${noteEvent.note}`, engine.audioContext.currentTime + delay, track.id);
+              const { velocity, delay, lengthScale } = touch(
+                track.id,
+                noteEvent.noteIndex,
+                noteEvent.beatOffset,
+                track.synthType === 'drum',
+                noteEvent.note,
+                noteEvent.velocity,
+              );
+              engine?.playNote(
+                noteEvent.note,
+                velocity,
+                durationMs * lengthScale,
+                track.synthType,
+                true,
+                `${track.id}:${noteEvent.note}`,
+                engine.audioContext.currentTime + delay,
+                track.id,
+              );
             }
 
             // Release the key visually slightly before the next note starts (articulation gap)

@@ -57,7 +57,10 @@ def read_score(score_text: str) -> dict[str, Any]:
                 else:
                     raise ValueError(f"Line {number}: {word} is not a setting NoteFlow knows.")
                 continue
-            note, _, beats = word.partition("/")
+            note, _, duration = word.partition("/")
+            beats, separator, velocity = duration.partition("/")
+            if separator and (not re.fullmatch("[0-9]+", velocity) or not 1 <= int(velocity) <= 127):
+                raise ValueError(f"Line {number}: velocity must be an integer from 1 to 127.")
             if not NOTE_RE.fullmatch(note) or not BEATS_RE.fullmatch(beats) or float(beats) <= 0:
                 raise ValueError(f"Line {number}: {word} is not a note, such as C4/1 or rest/0.5.")
             track["beats"] += float(beats)

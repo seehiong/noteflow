@@ -48,6 +48,12 @@ class ReadScoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Line 1"):
             read_score(bad)
 
+    def test_velocity(self) -> None:
+        read_score("T1 instrument=piano C4/1/1 E4/1/127")
+        for invalid in ("", "0", "128", "80abc", "80.5", "80/1"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "velocity"):
+                read_score(f"T1 instrument=piano C4/1/{invalid}")
+
     def test_default_engine_is_spessasynth(self) -> None:
         song = read_score("T1 instrument=piano C4/1 E4/1 G4/2")
         self.assertEqual(song["engine"], "spessasynth")

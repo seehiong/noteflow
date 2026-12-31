@@ -34,7 +34,7 @@ export interface Instrument {
   /** Where it sits when several tracks play, from -1 (left) to 1 (right). */
   pan: number;
   /** Does slow work for a note ahead of time, if the instrument has any. */
-  prepare?(context: BaseAudioContext, frequency: number): void;
+  prepare?(context: BaseAudioContext, frequency: number, layer: number): void;
   /**
    * Starts the sound of a note. Send it through `envelope`, which the engine opens and closes, and connect
    * `envelope`, or filters after it, to `out`. Returns what the engine must stop when the note ends.
